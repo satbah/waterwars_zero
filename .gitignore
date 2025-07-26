@@ -1,0 +1,30 @@
+# Arduino IDE files
+*.hex
+*.elf
+*.map
+*.bak
+*.tmp
+*.o
+*.a
+*.so
+*.exe
+*.dll
+
+# Build directories
+build/
+.build/
+
+# VS Code
+.vscode/
+
+# System files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# Logs
+*.log
+
+# Temporary files
+*~
