@@ -358,8 +358,8 @@ bool LoRaComm::configureRadio() {
   
   Serial.println(F("[LoRaComm] Configuring radio..."));
   
-  // Initialize with basic settings
-  int16_t state = radio->begin(currentFrequency, currentBandwidth, currentSpreadingFactor, 5, 0x2B, 8, 16, 1.8, false);
+  // Initialize with basic settings (power set to maximum 22dBm)
+  int16_t state = radio->begin(currentFrequency, currentBandwidth, currentSpreadingFactor, 5, 0x2B, 22, 16, 1.8, false);
   checkState(state);
   if (state != RADIOLIB_ERR_NONE) return false;
   
