@@ -390,7 +390,11 @@ bool LoRaComm::configureRadio() {
   state = radio->setRxBoostedGainMode(true);
   checkState(state);
   if (state != RADIOLIB_ERR_NONE) return false;
-  
+
+  state = radio->setOutputPower(22);
+  checkState(state);
+  if (state != RADIOLIB_ERR_NONE) return false;
+
   Serial.println(F("[LoRaComm] Radio configuration successful"));
   return true;
 }

@@ -166,7 +166,7 @@ void setup() {
   if (!led.begin()) {
     Serial.println(F("LED initialization failed!"));
   } else {
-    led.setBlink(BLINK_SLOW); // System starting
+    // led.setBlink(BLINK_SLOW); // System starting
   }
   
   // Initialize all subsystems
@@ -181,6 +181,11 @@ void setup() {
   // Sensor node: One-shot mode with deep sleep
   Serial.println(F("Starting one-shot measurement and transmission..."));
   performOneShotMeasurementAndTransmission();
+  // for (int i = 0; i < 100; i++) {
+  //   updateLoRaReceive(); // Ensure any incoming data is processed before sleep
+  //   delay(10); // Wait a moment for serial output
+  // }
+  enterDeepSleep();
   #else
   // Sensor node: Continuous mode
   Serial.println(F("System initialization complete - Continuous mode"));
@@ -199,11 +204,13 @@ void loop() {
   // Update all subsystems
   led.update();
   
+// --- センサーデバイスでもLoRa受信処理を有効化 ---
 #ifndef WATERWARS_GATEWAY
   #ifndef ENABLE_DEEP_SLEEP
   // Sensor node: Continuous mode (no deep sleep)
   updateWaterMeasurement();
   updateLoRaTransmission();
+  updateLoRaReceive(); // ★追加: センサーデバイスでも受信処理
   #endif
 #else
   // Gateway node: receive LoRa data and forward via HTTP
@@ -263,7 +270,9 @@ void initializeSystem() {
 
   // Initialize LoRa for both modes
   Serial.println(F("Initializing LoRa communication..."));
-  if (lora.begin(928.0, 250.0, 11, 5)) {
+  // freq: 928MHz, BW: 250kHz, SF: 11, CR: 4/5
+  // if (lora.begin(928.0, 250.0, 11, 5)) {
+  if (lora.begin(928.0, 125.0, 11, 5)) {
     loraReady = true;
     lora.setDataReceivedCallback(onLoRaDataReceived);
     lora.setTransmissionCompleteCallback(onLoRaTransmissionComplete);
@@ -374,6 +383,8 @@ void updateLoRaTransmission() {
         loraTransmissions++;
         lastLoRaTransmission = millis();
         led.flashTimes(1, 50); // Quick flash for successful transmission
+        // ★送信後に受信モードへ戻す
+        lora.startReceive();
       } else {
         systemErrors++;
         Serial.println(F("[LoRa] Transmission failed"));
@@ -437,7 +448,7 @@ void updateSystemStatus() {
 #else
   } else if (loraReady && wifiReady) {
     // Gateway node: LoRa and WiFi ready
-    led.setBlink(BLINK_HEARTBEAT); // Ready to receive and forward
+    // led.setBlink(BLINK_HEARTBEAT); // Ready to receive and forward
   } else {
     led.setBlink(BLINK_FAST); // Some systems not ready
   }
@@ -462,8 +473,18 @@ void onLoRaDataReceived(const String& data, float rssi, float snr) {
   Serial.println(F(" dB"));
   
   // Flash LED to indicate data received
-  led.flashTimes(2, 100);
+  //led.flashTimes(2, 100);
+  led.turnOn();
   
+// --- 受信データは必ず表示する（センサーデバイス/ゲートウェイ共通）---
+  Serial.println(F("[LoRaData] Received payload:"));
+  Serial.println(data);
+  Serial.print(F("[LoRaData] RSSI: "));
+  Serial.print(rssi);
+  Serial.print(F(" dBm, SNR: "));
+  Serial.print(snr);
+  Serial.println(F(" dB"));
+
 #ifdef WATERWARS_GATEWAY
   // Gateway mode: Forward received data via HTTP
   if (wifiReady && data.indexOf("water_level") >= 0) {
@@ -497,6 +518,8 @@ void onLoRaDataReceived(const String& data, float rssi, float snr) {
     relayData += "\"gateway\":\"" + String(GATEWAY_ID) + "\",";
     relayData += "\"water_level\":" + String(waterLevel, 1) + ",";
     relayData += "\"temperature\":" + String(23.5, 1) + ","; // TODO: Add actual temperature
+    relayData += "\"rssi\":" + String(rssi, 1) + ",";
+    relayData += "\"snr\":" + String(snr, 1) + ",";
     relayData += "\"status\":\"normal\"";
     relayData += "}";
     
@@ -514,6 +537,17 @@ void onLoRaDataReceived(const String& data, float rssi, float snr) {
       Serial.println(response.statusCode);
       led.flashTimes(5, 50); // Error flash
     }
+
+
+    String res = "{";
+    res += "\"id\":\"" + sensorId + "\","; // sensor id
+    res += "\"status\":\"" + String(response.statusCode, DEC) + "\"";
+    res += "\"rssi\":\"" + String(rssi, DEC) + "\",";
+    res += "}";
+    lora.sendData(res);
+    Serial.print(F("[Gateway] Response: "));
+    Serial.print(res);
+    delay(5000);
   } else if (!wifiReady) {
     Serial.println(F("[Gateway] WiFi not ready, cannot forward data"));
   }
@@ -522,13 +556,17 @@ void onLoRaDataReceived(const String& data, float rssi, float snr) {
   Serial.println(F("[Sensor] Received data from another node"));
 #endif
   
-  Serial.println(F("========================"));
+  Serial.println(F("\n========================"));
+  led.turnOff();
 }
 
 void onLoRaTransmissionComplete(bool success, int16_t state) {
   if (success) {
+    led.turnOn();
     Serial.println(F("[LoRa] Transmission successful"));
-    led.flashTimes(1, 50);
+    delay(50);
+    led.turnOff();
+    //led.flashTimes(1, 50);
   } else {
     Serial.print(F("[LoRa] Transmission failed: "));
     Serial.println(state);
@@ -791,9 +829,8 @@ void performOneShotMeasurementAndTransmission() {
       Serial.println(F("%)"));
       
       // Transmit data via LoRa
-      if (loraReady && currentWaterData.valid || SEND_NOTREADY) {
+      if ((loraReady && currentWaterData.valid) || SEND_NOTREADY) {
         Serial.println(F("Transmitting data via LoRa..."));
-        
         String message = "{\"node\":\"" + String(NODE_ID) + 
                         "\",\"cycle\":" + String(sleepCycleCount) +
                         ",\"water_level\":" + String(currentWaterData.waterLevel, 1) +
@@ -801,24 +838,19 @@ void performOneShotMeasurementAndTransmission() {
                         ",\"distance\":" + String(currentWaterData.distance, 1) +
                         ",\"status\":" + (sensorReady ? "\"ok\"" : "\"error\"") +
                         ",\"timestamp\":" + String(currentWaterData.timestamp) + "}";
-        
         Serial.print(F("Message: "));
         Serial.println(message);
-        
         // Wait for LoRa to be ready
         int attempts = 0;
         while (lora.getState() != LORA_IDLE && attempts < 50) {
           delay(100);
           attempts++;
         }
-        
         if (lora.sendData(message)) {
           Serial.println(F("Data transmission initiated..."));
-          
           // Wait for transmission to complete
           unsigned long transmissionStart = millis();
           bool transmissionComplete = false;
-          
           while ((millis() - transmissionStart) < 5000) { // 5 second timeout
             lora.handleIncomingData(); // This processes callbacks
             if (lora.getState() == LORA_IDLE) {
@@ -827,11 +859,21 @@ void performOneShotMeasurementAndTransmission() {
             }
             delay(10);
           }
-          
           if (transmissionComplete) {
             loraTransmissions++;
             Serial.println(F("Transmission completed successfully"));
-            led.flashTimes(2, 200); // Success indication
+            // led.flashTimes(2, 200); // Success indication
+            // --- 送信後に受信待機時間を設ける ---
+            Serial.println(F("Waiting for LoRa downlink (response) ..."));
+            lora.startReceive();
+            //led.stopBlink();
+            unsigned long waitStart = millis();
+            while (millis() - waitStart < 8000) { // 8秒間受信待機
+              lora.handleIncomingData();
+              updateLoRaReceive();
+              delay(10);
+            }
+            Serial.println(F("LoRa downlink wait finished."));
           } else {
             systemErrors++;
             Serial.println(F("Transmission timeout"));
@@ -868,15 +910,15 @@ void performOneShotMeasurementAndTransmission() {
   Serial.println(systemErrors);
   
   // Wait a moment before sleep
-  delay(2000);
+  // delay(1000);
   
-  // Enter deep sleep
-#ifndef WATERWARS_GATEWAY
-  enterDeepSleep();
-#else
-  // Gateway mode stays awake
-  delay(5000);
-#endif
+//   // Enter deep sleep
+// #ifndef WATERWARS_GATEWAY
+//   enterDeepSleep();
+// #else
+//   // Gateway mode stays awake
+//   delay(5000);
+// #endif
 }
 
 // Enter deep sleep mode
